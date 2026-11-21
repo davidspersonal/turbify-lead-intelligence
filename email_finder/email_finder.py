@@ -2,72 +2,177 @@ import re
 import requests
 from bs4 import BeautifulSoup
 from urllib.parse import urljoin, urlparse
+from datetime import datetime, timezone
+from config.settings import MAX_PAGES_PER_WEBSITE, REQUEST_TIMEOUT, USER_AGENT
 
 
-EMAIL_PATTERN = r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'
+EMAIL_PATTERN = re.compile(
+    r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'
+)
+
+MAX_PAGES = MAX_PAGES_PER_WEBSITE
+
+CONTACT_KEYWORDS = [
+    "contact",
+    "about",
+    "team",
+    "staff",
+    "people",
+    "leadership",
+    "management",
+    "directory",
+    "company"
+]
+
+GENERIC_PREFIXES = [
+    "info", "contact", "hello", "office",
+    "sales", "support", "service", "help",
+    "admin", "accounts", "billing",
+    "marketing", "orders", "careers",
+    "jobs", "enquiries", "inquiries"
+]
 
 
-def find_emails_on_website(website_url):
+def classify_email(email):
 
-    print("\nSTARTING EMAIL DISCOVERY")
-    print("=" * 50)
+    prefix = email.split("@")[0].lower()
+
+    if prefix in GENERIC_PREFIXES:
+        return "Generic business email"
+
+    return "Named or other professional email"
+
+
+def investigate_emails(website_url):
+
+    print("\nSTARTING ADVANCED EMAIL DISCOVERY")
+    print("=" * 55)
 
     headers = {
-        "User-Agent": "TurbifyLeadIntelligence/0.1"
+        "User-Agent": "USER_AGENT"
     }
 
+    session = requests.Session()
+    session.headers.update(headers)
+
+    visited_pages = set()
+    pages_to_visit = [website_url]
     discovered_emails = {}
 
-    pages_to_visit = [
-        website_url,
-        urljoin(website_url, "/contact"),
-        urljoin(website_url, "/contact-us"),
-        urljoin(website_url, "/about"),
-        urljoin(website_url, "/about-us"),
-    ]
+    while pages_to_visit and len(visited_pages) < MAX_PAGES:
 
-    for page_url in pages_to_visit:
+        page_url = pages_to_visit.pop(0)
+
+        if page_url in visited_pages:
+            continue
+
+        visited_pages.add(page_url)
 
         try:
-            response = requests.get(
+            response = session.get(
                 page_url,
-                headers=headers,
-                timeout=20
+                timeout=REQUEST_TIMEOUT
             )
 
             if response.status_code != 200:
                 continue
 
-            soup = BeautifulSoup(response.text, "html.parser")
+            if "text/html" not in response.headers.get(
+                "Content-Type", ""
+            ):
+                continue
 
+            soup = BeautifulSoup(
+                response.text,
+                "html.parser"
+            )
+
+            # Find visible email addresses.
             page_text = soup.get_text(" ", strip=True)
 
-            emails = re.findall(EMAIL_PATTERN, page_text)
+            emails = EMAIL_PATTERN.findall(page_text)
+
+            # Find email addresses in mailto links.
+            for link in soup.find_all("a", href=True):
+
+                href = link["href"]
+
+                if href.lower().startswith("mailto:"):
+
+                    email = href[7:].split("?")[0]
+
+                    emails.extend(
+                        EMAIL_PATTERN.findall(email)
+                    )
 
             for email in emails:
 
-                email = email.lower()
+                email = email.lower().strip()
 
                 if email not in discovered_emails:
-                    discovered_emails[email] = page_url
+
+                    discovered_emails[email] = {
+                        "source": page_url,
+                        "category": classify_email(email),
+                        "discovered": datetime.now(
+                            timezone.utc
+                        ).isoformat()
+                    }
+
+            # Discover relevant internal pages.
+            current_domain = urlparse(response.url).netloc
+
+            for link in soup.find_all("a", href=True):
+
+                next_url = urljoin(
+                    response.url,
+                    link["href"]
+                )
+
+                parsed_url = urlparse(next_url)
+
+                if parsed_url.scheme not in ["http", "https"]:
+                    continue
+
+                if parsed_url.netloc != current_domain:
+                    continue
+
+                link_description = (
+                    link.get_text(" ", strip=True)
+                    + " "
+                    + parsed_url.path
+                ).lower()
+
+                if any(
+                    keyword in link_description
+                    for keyword in CONTACT_KEYWORDS
+                ):
+
+                    clean_url = parsed_url._replace(
+                        query="",
+                        fragment=""
+                    ).geturl()
+
+                    if clean_url not in visited_pages:
+                        if clean_url not in pages_to_visit:
+                            pages_to_visit.append(clean_url)
 
         except requests.RequestException:
             continue
 
     print("\nEMAIL DISCOVERY RESULTS")
-    print("=" * 50)
+    print("=" * 55)
 
-    if discovered_emails:
+    for email, details in discovered_emails.items():
 
-        for email, source in discovered_emails.items():
-            print("Email:", email)
-            print("Found on:", source)
-            print("-" * 35)
+        print("\nEmail:", email)
+        print("Category:", details["category"])
+        print("Source:", details["source"])
+        print("Discovered:", details["discovered"])
+        print("-" * 45)
 
-    else:
-        print("No publicly displayed email addresses found.")
-
-    print("\nTotal unique emails:", len(discovered_emails))
+    print("\nPAGES VISITED:", len(visited_pages))
+    print("UNIQUE EMAILS FOUND:", len(discovered_emails))
 
     return discovered_emails
 
@@ -76,4 +181,4 @@ if __name__ == "__main__":
 
     test_website = "https://www.harriskasten.com/"
 
-    find_emails_on_website(test_website)
+    investigate_emails(test_website)
