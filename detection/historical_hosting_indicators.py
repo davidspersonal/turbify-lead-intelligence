@@ -1,7 +1,10 @@
 """
 TURBIFY LEAD INTELLIGENCE AGENT
-Historical Yahoo Small Business website indicators.
+Advanced historical Yahoo website indicator scanner.
 """
+
+from bs4 import BeautifulSoup, Comment
+
 
 HISTORICAL_HOSTING_INDICATORS = {
 
@@ -10,10 +13,14 @@ HISTORICAL_HOSTING_INDICATORS = {
         "description": "Yahoo Small Business SiteBuilder reference",
         "strength": "Supporting evidence",
         "patterns": [
-            "yahoo sitebuilder",
-            "yahoo! sitebuilder",
-            "small business sitebuilder"
-        ]
+    "yahoo sitebuilder",
+    "yahoo! sitebuilder",
+    "small business sitebuilder",
+    "yahoo-sitebuilder",
+    "yahoo_sitebuilder",
+    "legacy-yahoo-sitebuilder",
+    "legacy_yahoo_sitebuilder"
+]
     },
 
     "legacy_yahoo_small_business": {
@@ -35,7 +42,6 @@ HISTORICAL_HOSTING_INDICATORS = {
             "yahoo! web hosting"
         ]
     }
-
 }
 
 
@@ -43,24 +49,67 @@ def get_historical_indicators():
     return HISTORICAL_HOSTING_INDICATORS
 
 
+def extract_website_content(html_content):
+
+    soup = BeautifulSoup(html_content, "html.parser")
+
+    content_sections = []
+
+    # Visible website text
+    content_sections.append({
+        "type": "Visible website text",
+        "content": soup.get_text(" ", strip=True)
+    })
+
+    # HTML comments
+    comments = soup.find_all(
+        string=lambda text: isinstance(text, Comment)
+    )
+
+    for comment in comments:
+        content_sections.append({
+            "type": "HTML comment",
+            "content": str(comment)
+        })
+
+    # Metadata
+    for tag in soup.find_all("meta"):
+        content_sections.append({
+            "type": "Website metadata",
+            "content": str(tag)
+        })
+
+    # JavaScript and CSS references
+    for tag in soup.find_all(["script", "link"]):
+        content_sections.append({
+            "type": "JavaScript or CSS reference",
+            "content": str(tag)
+        })
+
+    return content_sections
+
+
 def scan_historical_indicators(html_content):
 
     matches = []
 
-    page_content = html_content.lower()
+    content_sections = extract_website_content(html_content)
 
     for indicator, details in HISTORICAL_HOSTING_INDICATORS.items():
 
         for pattern in details["patterns"]:
 
-            if pattern in page_content:
+            for section in content_sections:
 
-                matches.append({
-                    "indicator": indicator,
-                    "description": details["description"],
-                    "matched_text": pattern,
-                    "strength": details["strength"]
-                })
+                if pattern in section["content"].lower():
+
+                    matches.append({
+                        "indicator": indicator,
+                        "description": details["description"],
+                        "matched_text": pattern,
+                        "source_type": section["type"],
+                        "strength": details["strength"]
+                    })
 
     return matches
 
@@ -69,22 +118,31 @@ if __name__ == "__main__":
 
     test_html = """
     <html>
-        <footer>
-            Former Yahoo Small Business website.
-            Built using Yahoo SiteBuilder.
-        </footer>
+        <head>
+            <meta name="generator"
+                  content="Yahoo SiteBuilder">
+            <script src="legacy-yahoo-sitebuilder.js"></script>
+        </head>
+        <body>
+            <!-- Former Yahoo Small Business website -->
+
+            <footer>
+                Built using Yahoo SiteBuilder.
+            </footer>
+        </body>
     </html>
     """
 
-    print("HISTORICAL YAHOO DETECTION TEST")
-    print("=" * 50)
+    print("ADVANCED HISTORICAL YAHOO DETECTION TEST")
+    print("=" * 55)
 
     results = scan_historical_indicators(test_html)
 
     for result in results:
+
         print("\nIndicator:", result["indicator"])
-        print("Description:", result["description"])
-        print("Matched text:", result["matched_text"])
-        print("Strength:", result["strength"])
+        print("Matched phrase:", result["matched_text"])
+        print("Source type:", result["source_type"])
+        print("Evidence:", result["strength"])
 
     print("\nTotal matches:", len(results))

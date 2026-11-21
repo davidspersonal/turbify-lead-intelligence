@@ -26,7 +26,6 @@ def detect_email_provider(domain):
     discovered_mx_records = []
 
     try:
-
         answers = dns.resolver.resolve(
             domain,
             "MX",
@@ -34,7 +33,6 @@ def detect_email_provider(domain):
         )
 
         for answer in answers:
-
             mx_host = str(answer.exchange).lower().rstrip(".")
 
             if mx_host not in discovered_mx_records:
@@ -46,9 +44,7 @@ def detect_email_provider(domain):
             print("-", mx_host)
 
     except dns.resolver.NXDOMAIN:
-
         print("\nDomain does not exist.")
-
         return {
             "domain": domain,
             "status": "Domain not found",
@@ -58,9 +54,7 @@ def detect_email_provider(domain):
         }
 
     except dns.resolver.NoAnswer:
-
         print("\nNo MX records were found.")
-
         return {
             "domain": domain,
             "status": "No MX records",
@@ -70,9 +64,7 @@ def detect_email_provider(domain):
         }
 
     except dns.exception.DNSException as error:
-
         print("\nDNS lookup failed:", error)
-
         return {
             "domain": domain,
             "status": "DNS lookup failed",
@@ -88,32 +80,34 @@ def detect_email_provider(domain):
     ]
 
     if matching_hosts:
-
-        status = "Known Yahoo business mail indicator detected"
-
+        status = "TURBIFY BUSINESS MAIL INDICATOR DETECTED"
+        confidence = "Strong email-provider evidence — not independently verified"
     else:
-
-        status = "No known indicator detected"
+        status = "No known Turbify email indicator detected"
+        confidence = "No matching indicator found"
 
     print("\nDETECTION RESULT")
     print("-" * 55)
     print("Status:", status)
-    print("Evidence:", ", ".join(matching_hosts) if matching_hosts else "No matching indicators")
-    print("Confidence: Not yet calibrated")
+    print(
+        "Evidence:",
+        ", ".join(matching_hosts) if matching_hosts else "No matching indicators"
+    )
+    print("Evidence source: Public DNS MX records")
+    print("Confidence:", confidence)
 
     result = {
         "domain": domain,
         "status": status,
+        "evidence_source": "Public DNS MX records",
         "mx_records": discovered_mx_records,
         "matching_hosts": matching_hosts,
-        "confidence": "Not yet calibrated"
+        "confidence": confidence
     }
 
     return result
 
 
 if __name__ == "__main__":
-
     test_domain = "barleysbrewing.com"
-
     detect_email_provider(test_domain)
