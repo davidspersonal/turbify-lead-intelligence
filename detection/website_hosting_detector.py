@@ -14,7 +14,8 @@ from config.settings import (
     KNOWN_TURBIFY_STORE_CNAME_SUFFIX
 )
 from detection.historical_hosting_indicators import (
-    get_historical_indicators
+    get_historical_indicators,
+    scan_historical_indicators
 )
 
 def investigate_website_hosting(domain):
@@ -35,7 +36,8 @@ def investigate_website_hosting(domain):
         "cname_records": [],
         "store_ip_matches": [],
         "store_cname_matches": [],
-        "page_title": None
+        "page_title": None,
+        "historical_matches": []
     }
 
     # STEP 1: DNS nameservers
@@ -145,6 +147,17 @@ def investigate_website_hosting(domain):
         ).lower():
 
             soup = BeautifulSoup(response.text, "html.parser")
+              # Scan website HTML for historical Yahoo references
+
+            historical_matches = scan_historical_indicators(
+                response.text
+            )
+
+            for match in historical_matches:
+
+                match["source_url"] = response.url
+
+                evidence["historical_matches"].append(match)
 
             if soup.title:
                 evidence["page_title"] = soup.title.get_text(
@@ -176,14 +189,26 @@ def investigate_website_hosting(domain):
 
     print("\nRESULT:", status)
     print("General Turbify hosting classification: NOT VERIFIED")
-    print("\nHISTORICAL YAHOO HOSTING INDICATORS")
+    print("\nHISTORICAL YAHOO HOSTING DETECTION")
     print("-" * 55)
 
-    historical_indicators = get_historical_indicators()
+    if evidence["historical_matches"]:
 
-    for indicator, details in historical_indicators.items():
-        print("-", details["description"])
-        print("  Evidence strength:", details["strength"])
+        for match in evidence["historical_matches"]:
+
+            print("\nIndicator:", match["indicator"])
+            print("Matched phrase:", match["matched_text"])
+            print("Evidence:", match["strength"])
+            print("Source URL:", match["source_url"])
+
+    else:
+
+        print("No historical Yahoo references detected.")
+
+    print(
+        "\nTotal historical matches:",
+        len(evidence["historical_matches"])
+    )
 
     evidence["store_indicator_status"] = status
     evidence["hosting_classification"] = "Not verified"
