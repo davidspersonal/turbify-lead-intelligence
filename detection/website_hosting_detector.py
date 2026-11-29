@@ -1,3 +1,4 @@
+
 """
 TURBIFY LEAD INTELLIGENCE AGENT
 Website hosting infrastructure investigation.
@@ -7,6 +8,7 @@ import requests
 import dns.resolver
 
 from bs4 import BeautifulSoup
+
 from config.settings import (
     REQUEST_TIMEOUT,
     USER_AGENT,
@@ -15,9 +17,11 @@ from config.settings import (
     KNOWN_TURBIFY_STORE_IPS,
     KNOWN_TURBIFY_STORE_CNAME_SUFFIX
 )
+
 from detection.historical_hosting_indicators import (
     scan_historical_indicators
 )
+
 
 def investigate_website_hosting(domain):
 
@@ -39,8 +43,12 @@ def investigate_website_hosting(domain):
         "turbify_hosting_cname_matches": [],
         "store_ip_matches": [],
         "store_cname_matches": [],
+        "historical_matches": [],
         "page_title": None,
-        "historical_matches": []
+        "dns_errors": [],
+        "website_status": "Not checked",
+        "website_http_status": None,
+        "website_error": None
     }
 
     # STEP 1: DNS nameservers
@@ -54,13 +62,19 @@ def investigate_website_hosting(domain):
 
         for answer in answers:
             nameserver = str(answer.target).lower().rstrip(".")
+
             if nameserver not in evidence["nameservers"]:
                 evidence["nameservers"].append(nameserver)
+
             print("-", nameserver)
 
-    except dns.exception.DNSException:
-        print("Nameserver information unavailable.")
-            # Identify known Turbify nameservers
+    except dns.exception.DNSException as error:
+        evidence["dns_errors"].append({
+            "record_type": "NS",
+            "hostname": domain,
+            "error": str(error)
+        })
+        print("Nameserver information unavailable:", error)
 
     evidence["turbify_nameserver_matches"] = [
         ns for ns in evidence["nameservers"]
@@ -69,6 +83,7 @@ def investigate_website_hosting(domain):
 
     if evidence["turbify_nameserver_matches"]:
         print("\nTURBIFY NAMESERVER INDICATORS FOUND:")
+
         for nameserver in evidence["turbify_nameserver_matches"]:
             print("-", nameserver)
 
@@ -89,10 +104,13 @@ def investigate_website_hosting(domain):
 
             print("-", ip_address)
 
-    except dns.exception.DNSException:
-        print("IP address information unavailable.")
-
-    # Compare IP addresses with known Turbify Store indicators.
+    except dns.exception.DNSException as error:
+        evidence["dns_errors"].append({
+            "record_type": "A",
+            "hostname": domain,
+            "error": str(error)
+        })
+        print("IP address information unavailable:", error)
 
     evidence["store_ip_matches"] = [
         ip for ip in evidence["ip_addresses"]
@@ -103,10 +121,7 @@ def investigate_website_hosting(domain):
 
     print("\nSTEP 3: DNS CNAME RECORDS")
 
-    domains_to_check = [
-        domain,
-        "www." + domain
-    ]
+    domains_to_check = [domain, "www." + domain]
 
     for hostname in domains_to_check:
 
@@ -128,14 +143,16 @@ def investigate_website_hosting(domain):
 
                 print(hostname, "->", cname)
 
-                if cname.endswith(
-                    KNOWN_TURBIFY_STORE_CNAME_SUFFIX
-                ):
+                if cname.endswith(KNOWN_TURBIFY_STORE_CNAME_SUFFIX):
                     evidence["store_cname_matches"].append(record)
 
-        except dns.exception.DNSException:
-            print(hostname, "-> No CNAME record found or available.")
-                # Identify known Turbify hosting CNAMEs
+        except dns.exception.DNSException as error:
+            evidence["dns_errors"].append({
+                "record_type": "CNAME",
+                "hostname": hostname,
+                "error": str(error)
+            })
+            print(hostname, "-> CNAME unavailable")
 
     evidence["turbify_hosting_cname_matches"] = [
         record
@@ -150,11 +167,7 @@ def investigate_website_hosting(domain):
         print("\nTURBIFY HOSTING CNAME INDICATORS FOUND:")
 
         for record in evidence["turbify_hosting_cname_matches"]:
-            print(
-                record["hostname"],
-                "->",
-                record["target"]
-            )
+            print(record["hostname"], "->", record["target"])
 
     # STEP 4: Website response
 
@@ -168,41 +181,59 @@ def investigate_website_hosting(domain):
             allow_redirects=True
         )
 
+        evidence["website_http_status"] = response.status_code
+
         print("Final URL:", response.url)
         print("HTTP Status:", response.status_code)
 
         for header in ["Server", "X-Powered-By"]:
             value = response.headers.get(header)
+
             if value:
                 print(header + ":", value)
 
-        if "text/html" in response.headers.get(
-            "Content-Type", ""
-        ).lower():
-
-            soup = BeautifulSoup(response.text, "html.parser")
-              # Scan website HTML for historical Yahoo references
-
-            historical_matches = scan_historical_indicators(
-                response.text
+        if not response.ok:
+            evidence["website_status"] = "HTTP error"
+            evidence["website_error"] = (
+                f"HTTP {response.status_code}"
             )
 
-            for match in historical_matches:
+            print("Website returned an HTTP error.")
 
-                match["source_url"] = response.url
+        else:
+            evidence["website_status"] = "Reachable"
 
-                evidence["historical_matches"].append(match)
+            if "text/html" in response.headers.get(
+                "Content-Type", ""
+            ).lower():
 
-            if soup.title:
-                evidence["page_title"] = soup.title.get_text(
-                    strip=True
+                soup = BeautifulSoup(response.text, "html.parser")
+
+                historical_matches = scan_historical_indicators(
+                    response.text
                 )
-                print("Page Title:", evidence["page_title"])
+
+                for match in historical_matches:
+                    match["source_url"] = response.url
+                    evidence["historical_matches"].append(match)
+
+                if soup.title:
+                    evidence["page_title"] = soup.title.get_text(
+                        strip=True
+                    )
+
+                    print("Page Title:", evidence["page_title"])
+
+            else:
+                evidence["website_status"] = "Reachable; non-HTML"
 
     except requests.RequestException as error:
-        print("Website investigation error:", error)
+        evidence["website_status"] = "Connection error"
+        evidence["website_error"] = str(error)
 
-        # STEP 5: Turbify hosting results
+        print("Website connection error:", error)
+
+    # STEP 5: Turbify hosting results
 
     print("\nTURBIFY HOSTING INDICATOR RESULTS")
     print("=" * 55)
@@ -232,7 +263,9 @@ def investigate_website_hosting(domain):
 
     elif evidence["turbify_nameserver_matches"]:
         status = "Turbify nameserver indicator detected"
-        classification = "Turbify DNS detected; website hosting not confirmed"
+        classification = (
+            "Turbify DNS detected; website hosting not confirmed"
+        )
 
     else:
         status = "No known Turbify hosting indicator detected"
@@ -240,27 +273,31 @@ def investigate_website_hosting(domain):
 
     print("\nRESULT:", status)
     print("General Turbify hosting classification:", classification)
+
     print("\nHISTORICAL YAHOO HOSTING DETECTION")
     print("-" * 55)
 
-    if evidence["historical_matches"]:
+    for match in evidence["historical_matches"]:
+        print("\nIndicator:", match["indicator"])
+        print("Matched phrase:", match["matched_text"])
+        print("Source type:", match["source_type"])
+        print("Evidence:", match["strength"])
+        print("Source URL:", match["source_url"])
 
-        for match in evidence["historical_matches"]:
-
-            print("\nIndicator:", match["indicator"])
-            print("Matched phrase:", match["matched_text"])
-            print("Source type:", match["source_type"])
-            print("Evidence:", match["strength"])
-            print("Source URL:", match["source_url"])
-
-    else:
-
+    if not evidence["historical_matches"]:
         print("No historical Yahoo references detected.")
 
     print(
         "\nTotal historical matches:",
         len(evidence["historical_matches"])
     )
+
+    print("\nWEBSITE CHECK STATUS:", evidence["website_status"])
+
+    if evidence["website_error"]:
+        print("Website error:", evidence["website_error"])
+
+    print("DNS errors recorded:", len(evidence["dns_errors"]))
 
     evidence["store_indicator_status"] = status
     evidence["hosting_classification"] = classification

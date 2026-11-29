@@ -1,3 +1,4 @@
+
 """
 TURBIFY LEAD INTELLIGENCE AGENT
 Lead storage and record management.
@@ -10,13 +11,27 @@ import os
 
 def create_lead_record(domain, investigation_results):
 
-    website = investigation_results.get(
-        "website_results", {}
+    website = investigation_results.get("website_results", {})
+    email = investigation_results.get("email_results", {})
+
+    hosting_classification = website.get(
+        "hosting_classification",
+        "Not verified"
     )
 
-    email = investigation_results.get(
-        "email_results", {}
-    )
+    if hosting_classification in (
+        "Strong Turbify hosting indicator detected",
+        "Turbify Store indicator detected"
+    ):
+        qualification = "Strong Turbify hosting candidate"
+
+    elif "Turbify DNS detected" in hosting_classification:
+        qualification = (
+            "Possible Turbify connection - hosting unconfirmed"
+        )
+
+    else:
+        qualification = "Not verified"
 
     lead = {
         "domain": domain,
@@ -24,9 +39,18 @@ def create_lead_record(domain, investigation_results):
             timezone.utc
         ).isoformat(),
 
-        "website_hosting": website.get(
-            "hosting_classification",
-            "Not verified"
+        "lead_qualification": qualification,
+
+        "website_hosting": hosting_classification,
+
+        "website_status": website.get(
+            "website_status",
+            "Not checked"
+        ),
+
+        "website_http_status": website.get(
+            "website_http_status",
+            ""
         ),
 
         "website_nameservers": ", ".join(
@@ -43,6 +67,16 @@ def create_lead_record(domain, investigation_results):
                 "turbify_hosting_cname_matches", []
             )
         ),
+
+        "website_dns_errors": "; ".join(
+            f"{item['record_type']} {item['hostname']}: {item['error']}"
+            for item in website.get("dns_errors", [])
+        ),
+
+        "website_error": website.get(
+            "website_error",
+            ""
+        ) or "",
 
         "email_hosting": email.get(
             "status",
@@ -61,45 +95,66 @@ def create_lead_record(domain, investigation_results):
 
     return lead
 
+
 def save_lead_to_csv(lead, filename="data/leads.csv"):
 
-    os.makedirs(os.path.dirname(filename), exist_ok=True)
+    directory = os.path.dirname(filename)
+
+    if directory:
+        os.makedirs(directory, exist_ok=True)
 
     leads = []
-
-    # Load existing records
+    existing_fields = []
 
     if os.path.isfile(filename):
 
-        with open(filename, "r", newline="", encoding="utf-8") as csvfile:
+        with open(
+            filename, "r", newline="", encoding="utf-8"
+        ) as csvfile:
 
             reader = csv.DictReader(csvfile)
+            existing_fields = reader.fieldnames or []
             leads = list(reader)
 
-    # Check whether this domain already exists
+    # Preserve existing columns and add any new fields.
 
+    fieldnames = list(existing_fields)
+
+    for field in lead.keys():
+        if field not in fieldnames:
+            fieldnames.append(field)
+
+    # Find existing domain without creating a duplicate.
+
+    domain = lead["domain"].strip().lower()
     domain_found = False
 
     for index, existing_lead in enumerate(leads):
 
-        if existing_lead["domain"].lower() == lead["domain"].lower():
+        existing_domain = existing_lead.get(
+            "domain", ""
+        ).strip().lower()
 
-            leads[index] = lead
+        if existing_domain == domain:
+
+            updated_lead = existing_lead.copy()
+            updated_lead.update(lead)
+
+            leads[index] = updated_lead
             domain_found = True
             break
-
-    # Add new domain if it does not exist
 
     if not domain_found:
         leads.append(lead)
 
-    # Save all records
-
-    with open(filename, "w", newline="", encoding="utf-8") as csvfile:
+    with open(
+        filename, "w", newline="", encoding="utf-8"
+    ) as csvfile:
 
         writer = csv.DictWriter(
             csvfile,
-            fieldnames=lead.keys()
+            fieldnames=fieldnames,
+            extrasaction="ignore"
         )
 
         writer.writeheader()
@@ -112,6 +167,8 @@ def save_lead_to_csv(lead, filename="data/leads.csv"):
 
     print("File:", filename)
     print("Total unique leads:", len(leads))
+
+
 if __name__ == "__main__":
 
     print("LEAD STORAGE MODULE")

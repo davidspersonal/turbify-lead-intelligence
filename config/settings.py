@@ -4,8 +4,9 @@ Central project settings.
 """
 
 # Website crawling settings
-MAX_PAGES_PER_WEBSITE = 15
+MAX_PAGES_PER_WEBSITE = 50
 REQUEST_TIMEOUT = 15
+CRAWL_DELAY = 1
 
 # Website identification
 USER_AGENT = "TurbifyLeadIntelligence/0.2"

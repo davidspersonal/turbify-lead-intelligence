@@ -23,6 +23,38 @@ def detect_email_provider(domain):
 
     print("Domain:", domain)
 
+    personal_domains = {
+        "gmail.com": ("Gmail", "Personal Gmail domain detected"),
+        "googlemail.com": ("Gmail", "Personal Gmail domain detected"),
+        "outlook.com": ("Outlook", "Personal Microsoft email domain detected"),
+        "hotmail.com": ("Outlook", "Personal Microsoft email domain detected"),
+        "live.com": ("Outlook", "Personal Microsoft email domain detected"),
+        "msn.com": ("Outlook", "Personal Microsoft email domain detected"),
+        "yahoo.com": ("Yahoo Mail", "Personal Yahoo email domain detected"),
+        "ymail.com": ("Yahoo Mail", "Personal Yahoo email domain detected"),
+        "rocketmail.com": ("Yahoo Mail", "Personal Yahoo email domain detected"),
+    }
+
+    if domain in personal_domains:
+        provider, status = personal_domains[domain]
+
+        print("\\nDETECTION RESULT")
+        print("-" * 55)
+        print("Status:", status)
+        print("Evidence source: Email domain classification")
+        print("Confidence: Domain match")
+
+        return {
+            "domain": domain,
+            "provider": provider,
+            "status": status,
+            "evidence_source": "Email domain classification",
+            "mx_records": [],
+            "matching_hosts": [],
+            "confidence": "Domain match",
+            "mailbox_verified": False
+        }
+
     discovered_mx_records = []
 
     try:
@@ -79,31 +111,79 @@ def detect_email_provider(domain):
         if host in KNOWN_YAHOO_BUSINESS_MAIL_MX_HOSTS
     ]
 
-    if matching_hosts:
-        status = "TURBIFY BUSINESS MAIL INDICATOR DETECTED"
-        confidence = "Strong email-provider evidence — not independently verified"
+    provider = "Unknown"
+
+    # Personal email domains
+    if domain in ["gmail.com", "googlemail.com"]:
+        provider = "Gmail"
+        status = "Personal Gmail domain detected"
+        confidence = "Domain match"
+
+    elif domain in ["outlook.com", "hotmail.com", "live.com", "msn.com"]:
+        provider = "Outlook"
+        status = "Personal Microsoft email domain detected"
+        confidence = "Domain match"
+
+    elif domain in ["yahoo.com", "ymail.com", "rocketmail.com"]:
+        provider = "Yahoo Mail"
+        status = "Personal Yahoo email domain detected"
+        confidence = "Domain match"
+
+    # Business email hosting
+    elif matching_hosts:
+        provider = "Turbify Business Mail"
+        status = "Turbify email provider detected"
+        confidence = "Strong provider evidence"
+
+    elif any(
+        host.endswith(".google.com") or host == "google.com"
+        for host in discovered_mx_records
+    ):
+        provider = "Google Workspace"
+        status = "Google Workspace detected"
+        confidence = "Strong provider evidence"
+
+    elif any(
+        host.endswith(".mail.protection.outlook.com")
+        for host in discovered_mx_records
+    ):
+        provider = "Microsoft 365"
+        status = "Microsoft 365 detected"
+        confidence = "Strong provider evidence"
+
+    elif any(
+        "yahoodns.net" in host or "yahoo.com" in host
+        for host in discovered_mx_records
+    ):
+        provider = "Yahoo Business Email"
+        status = "Yahoo email hosting detected"
+        confidence = "Provider evidence found"
+
     else:
-        status = "No known Turbify email indicator detected"
-        confidence = "No matching indicator found"
+        status = "No recognised email provider detected"
+        confidence = "Unknown provider"
 
     print("\nDETECTION RESULT")
     print("-" * 55)
     print("Status:", status)
     print(
-        "Evidence:",
-        ", ".join(matching_hosts) if matching_hosts else "No matching indicators"
-    )
+    "Evidence:",
+    ", ".join(matching_hosts or discovered_mx_records)
+    if discovered_mx_records else "No matching indicators"
+)
     print("Evidence source: Public DNS MX records")
     print("Confidence:", confidence)
 
     result = {
-        "domain": domain,
-        "status": status,
-        "evidence_source": "Public DNS MX records",
-        "mx_records": discovered_mx_records,
-        "matching_hosts": matching_hosts,
-        "confidence": confidence
-    }
+    "domain": domain,
+    "provider": provider,
+    "status": status,
+    "evidence_source": "Public DNS MX records",
+    "mx_records": discovered_mx_records,
+    "matching_hosts": matching_hosts,
+    "confidence": confidence,
+    "mailbox_verified": False
+}
 
     return result
 
