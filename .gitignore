@@ -187,3 +187,7 @@ cython_debug/
 
 # Local editor and tool integrations
 .agents/
+
+tests/test_dashboard.py
+dashboard.py
+dashboard.html
