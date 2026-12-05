@@ -3,46 +3,81 @@ TURBIFY LEAD INTELLIGENCE AGENT
 Email provider detection using DNS MX records.
 """
 
+import logging
+import time
+
+import dns.exception
 import dns.resolver
 
 from config.settings import (
     KNOWN_YAHOO_BUSINESS_MAIL_MX_HOSTS,
-    REQUEST_TIMEOUT
+    REQUEST_TIMEOUT,
+    DNS_RETRIES
 )
+from utils.domains import normalize_domain
+
+log = logging.getLogger(__name__)
+
+PERSONAL_DOMAINS = {
+    "gmail.com": ("Gmail", "Personal Gmail domain detected"),
+    "googlemail.com": ("Gmail", "Personal Gmail domain detected"),
+    "outlook.com": ("Outlook", "Personal Microsoft email domain detected"),
+    "hotmail.com": ("Outlook", "Personal Microsoft email domain detected"),
+    "live.com": ("Outlook", "Personal Microsoft email domain detected"),
+    "msn.com": ("Outlook", "Personal Microsoft email domain detected"),
+    "yahoo.com": ("Yahoo Mail", "Personal Yahoo email domain detected"),
+    "ymail.com": ("Yahoo Mail", "Personal Yahoo email domain detected"),
+    "rocketmail.com": ("Yahoo Mail", "Personal Yahoo email domain detected"),
+}
+
+
+def _failure(domain, status):
+    """Result for lookups that could not produce MX records."""
+
+    return {
+        "domain": domain,
+        "provider": "Unknown",
+        "status": status,
+        "evidence_source": "Public DNS MX records",
+        "mx_records": [],
+        "matching_hosts": [],
+        "confidence": "Not assessed",
+        "mailbox_verified": False
+    }
+
+
+def _lookup_mx(domain):
+    """Resolve MX records, retrying temporary DNS failures."""
+
+    last_error = None
+
+    for attempt in range(max(1, DNS_RETRIES)):
+
+        try:
+            return dns.resolver.resolve(
+                domain, "MX", lifetime=REQUEST_TIMEOUT
+            )
+
+        except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+            raise
+
+        except dns.exception.DNSException as error:
+            last_error = error
+
+            if attempt + 1 < DNS_RETRIES:
+                time.sleep(0.5 * (attempt + 1))
+
+    raise last_error
 
 
 def detect_email_provider(domain):
 
-    print("\nEMAIL PROVIDER INVESTIGATION")
-    print("=" * 55)
+    domain = normalize_domain(domain)
 
-    domain = domain.strip().lower()
-    domain = domain.replace("https://", "")
-    domain = domain.replace("http://", "")
-    domain = domain.split("/")[0]
+    log.debug("[%s] checking email provider", domain)
 
-    print("Domain:", domain)
-
-    personal_domains = {
-        "gmail.com": ("Gmail", "Personal Gmail domain detected"),
-        "googlemail.com": ("Gmail", "Personal Gmail domain detected"),
-        "outlook.com": ("Outlook", "Personal Microsoft email domain detected"),
-        "hotmail.com": ("Outlook", "Personal Microsoft email domain detected"),
-        "live.com": ("Outlook", "Personal Microsoft email domain detected"),
-        "msn.com": ("Outlook", "Personal Microsoft email domain detected"),
-        "yahoo.com": ("Yahoo Mail", "Personal Yahoo email domain detected"),
-        "ymail.com": ("Yahoo Mail", "Personal Yahoo email domain detected"),
-        "rocketmail.com": ("Yahoo Mail", "Personal Yahoo email domain detected"),
-    }
-
-    if domain in personal_domains:
-        provider, status = personal_domains[domain]
-
-        print("\\nDETECTION RESULT")
-        print("-" * 55)
-        print("Status:", status)
-        print("Evidence source: Email domain classification")
-        print("Confidence: Domain match")
+    if domain in PERSONAL_DOMAINS:
+        provider, status = PERSONAL_DOMAINS[domain]
 
         return {
             "domain": domain,
@@ -58,11 +93,7 @@ def detect_email_provider(domain):
     discovered_mx_records = []
 
     try:
-        answers = dns.resolver.resolve(
-            domain,
-            "MX",
-            lifetime=REQUEST_TIMEOUT
-        )
+        answers = _lookup_mx(domain)
 
         for answer in answers:
             mx_host = str(answer.exchange).lower().rstrip(".")
@@ -70,40 +101,17 @@ def detect_email_provider(domain):
             if mx_host not in discovered_mx_records:
                 discovered_mx_records.append(mx_host)
 
-        print("\nUNIQUE MX RECORDS FOUND:")
-
-        for mx_host in discovered_mx_records:
-            print("-", mx_host)
-
     except dns.resolver.NXDOMAIN:
-        print("\nDomain does not exist.")
-        return {
-            "domain": domain,
-            "status": "Domain not found",
-            "mx_records": [],
-            "matching_hosts": [],
-            "confidence": "Not assessed"
-        }
+        log.debug("[%s] domain does not exist", domain)
+        return _failure(domain, "Domain not found")
 
     except dns.resolver.NoAnswer:
-        print("\nNo MX records were found.")
-        return {
-            "domain": domain,
-            "status": "No MX records",
-            "mx_records": [],
-            "matching_hosts": [],
-            "confidence": "Not assessed"
-        }
+        log.debug("[%s] no MX records", domain)
+        return _failure(domain, "No MX records")
 
     except dns.exception.DNSException as error:
-        print("\nDNS lookup failed:", error)
-        return {
-            "domain": domain,
-            "status": "DNS lookup failed",
-            "mx_records": [],
-            "matching_hosts": [],
-            "confidence": "Not assessed"
-        }
+        log.debug("[%s] MX lookup failed: %s", domain, error)
+        return _failure(domain, "DNS lookup failed")
 
     matching_hosts = [
         host
@@ -113,30 +121,14 @@ def detect_email_provider(domain):
 
     provider = "Unknown"
 
-    # Personal email domains
-    if domain in ["gmail.com", "googlemail.com"]:
-        provider = "Gmail"
-        status = "Personal Gmail domain detected"
-        confidence = "Domain match"
-
-    elif domain in ["outlook.com", "hotmail.com", "live.com", "msn.com"]:
-        provider = "Outlook"
-        status = "Personal Microsoft email domain detected"
-        confidence = "Domain match"
-
-    elif domain in ["yahoo.com", "ymail.com", "rocketmail.com"]:
-        provider = "Yahoo Mail"
-        status = "Personal Yahoo email domain detected"
-        confidence = "Domain match"
-
-    # Business email hosting
-    elif matching_hosts:
+    if matching_hosts:
         provider = "Turbify Business Mail"
         status = "Turbify email provider detected"
         confidence = "Strong provider evidence"
 
     elif any(
-        host.endswith(".google.com") or host == "google.com"
+        host.endswith((".google.com", ".googlemail.com"))
+        or host in ("google.com", "googlemail.com")
         for host in discovered_mx_records
     ):
         provider = "Google Workspace"
@@ -163,31 +155,25 @@ def detect_email_provider(domain):
         status = "No recognised email provider detected"
         confidence = "Unknown provider"
 
-    print("\nDETECTION RESULT")
-    print("-" * 55)
-    print("Status:", status)
-    print(
-    "Evidence:",
-    ", ".join(matching_hosts or discovered_mx_records)
-    if discovered_mx_records else "No matching indicators"
-)
-    print("Evidence source: Public DNS MX records")
-    print("Confidence:", confidence)
+    log.debug(
+        "[%s] email provider: %s (%s)", domain, status, confidence
+    )
 
-    result = {
-    "domain": domain,
-    "provider": provider,
-    "status": status,
-    "evidence_source": "Public DNS MX records",
-    "mx_records": discovered_mx_records,
-    "matching_hosts": matching_hosts,
-    "confidence": confidence,
-    "mailbox_verified": False
-}
-
-    return result
+    return {
+        "domain": domain,
+        "provider": provider,
+        "status": status,
+        "evidence_source": "Public DNS MX records",
+        "mx_records": discovered_mx_records,
+        "matching_hosts": matching_hosts,
+        "confidence": confidence,
+        "mailbox_verified": False
+    }
 
 
 if __name__ == "__main__":
-    test_domain = "barleysbrewing.com"
-    detect_email_provider(test_domain)
+
+    from utils.logging_setup import setup_logging
+
+    setup_logging(log_file=None, verbose=True)
+    print(detect_email_provider("barleysbrewing.com"))

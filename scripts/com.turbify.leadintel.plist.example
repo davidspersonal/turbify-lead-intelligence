@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+ "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- macOS scheduled run. Copy to ~/Library/LaunchAgents/com.turbify.leadintel.plist,
+     replace /PATH/TO/turbify-lead-intelligence, then run:
+       launchctl load ~/Library/LaunchAgents/com.turbify.leadintel.plist
+     Runs every day at 07:00 (and at the next wake if the Mac was asleep). -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.turbify.leadintel</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/PATH/TO/turbify-lead-intelligence/scripts/run_scheduled.sh</string>
+    </array>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>7</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>/tmp/turbify-leadintel.out</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/turbify-leadintel.err</string>
+</dict>
+</plist>

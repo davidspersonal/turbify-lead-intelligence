@@ -1,0 +1,5 @@
+# Copy this file to labeled_domains.csv and replace the examples.
+# label: turbify | not_turbify
+domain,label
+example-turbify-customer.com,turbify
+example-other-host.com,not_turbify

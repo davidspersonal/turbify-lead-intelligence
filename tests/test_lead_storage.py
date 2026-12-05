@@ -96,7 +96,8 @@ class TestLeadStorage(unittest.TestCase):
                 records = list(csv.DictReader(file))
 
             self.assertEqual(len(records), 1)
-            self.assertEqual(records[0]["domain"], "EXAMPLE.COM")
+            # Domains are normalized to lowercase when saved.
+            self.assertEqual(records[0]["domain"], "example.com")
             self.assertEqual(
                 records[0]["lead_qualification"],
                 "Not verified"

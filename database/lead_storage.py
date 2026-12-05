@@ -1,37 +1,57 @@
-
 """
 TURBIFY LEAD INTELLIGENCE AGENT
 Lead storage and record management.
 """
 
+import logging
 from datetime import datetime, timezone
-import csv
-import os
+
+from config.settings import POSSIBLE_CONNECTION_MIN_SCORE
+from database.csv_io import CSV_LOCK, atomic_write_csv, read_csv
+from detection.lead_scoring import (
+    STRONG_HOSTING_CLASSIFICATIONS,
+    score_lead
+)
+from utils.domains import normalize_domain
+
+log = logging.getLogger(__name__)
 
 
 def create_lead_record(domain, investigation_results):
 
+    domain = normalize_domain(domain) or str(domain).strip().lower()
+
     website = investigation_results.get("website_results", {})
     email = investigation_results.get("email_results", {})
+    discovered_emails = investigation_results.get(
+        "discovered_emails", {}
+    )
 
     hosting_classification = website.get(
         "hosting_classification",
         "Not verified"
     )
 
-    if hosting_classification in (
-        "Strong Turbify hosting indicator detected",
-        "Turbify Store indicator detected"
-    ):
+    score, priority, signals = score_lead(website, email)
+
+    if hosting_classification in STRONG_HOSTING_CLASSIFICATIONS:
         qualification = "Strong Turbify hosting candidate"
 
-    elif "Turbify DNS detected" in hosting_classification:
+    elif (
+        "Turbify DNS detected" in hosting_classification
+        or score >= POSSIBLE_CONNECTION_MIN_SCORE
+    ):
         qualification = (
             "Possible Turbify connection - hosting unconfirmed"
         )
 
     else:
         qualification = "Not verified"
+
+    generic_count = sum(
+        1 for details in discovered_emails.values()
+        if details.get("category") == "Generic business email"
+    )
 
     lead = {
         "domain": domain,
@@ -40,6 +60,9 @@ def create_lead_record(domain, investigation_results):
         ).isoformat(),
 
         "lead_qualification": qualification,
+        "lead_score": score,
+        "lead_priority": priority,
+        "turbify_signals": ", ".join(signals),
 
         "website_hosting": hosting_classification,
 
@@ -52,6 +75,8 @@ def create_lead_record(domain, investigation_results):
             "website_http_status",
             ""
         ),
+
+        "website_final_url": website.get("final_url") or "",
 
         "website_nameservers": ", ".join(
             website.get("nameservers", [])
@@ -90,83 +115,65 @@ def create_lead_record(domain, investigation_results):
         "email_confidence": email.get(
             "confidence",
             "Not assessed"
-        )
+        ),
+
+        "public_emails_found": len(discovered_emails),
+        "generic_emails_found": generic_count,
+        "named_emails_found": len(discovered_emails) - generic_count
     }
 
     return lead
 
 
 def save_lead_to_csv(lead, filename="data/leads.csv"):
+    """Insert or update one lead. Safe to call from many threads."""
 
-    directory = os.path.dirname(filename)
+    domain = normalize_domain(lead["domain"]) or (
+        lead["domain"].strip().lower()
+    )
+    lead = dict(lead)
+    lead["domain"] = domain
 
-    if directory:
-        os.makedirs(directory, exist_ok=True)
+    with CSV_LOCK:
 
-    leads = []
-    existing_fields = []
+        existing_fields, leads = read_csv(filename)
 
-    if os.path.isfile(filename):
+        # Preserve existing columns and add any new fields.
+        fieldnames = list(existing_fields)
 
-        with open(
-            filename, "r", newline="", encoding="utf-8"
-        ) as csvfile:
+        for field in lead.keys():
+            if field not in fieldnames:
+                fieldnames.append(field)
 
-            reader = csv.DictReader(csvfile)
-            existing_fields = reader.fieldnames or []
-            leads = list(reader)
+        domain_found = False
 
-    # Preserve existing columns and add any new fields.
+        for index, existing_lead in enumerate(leads):
 
-    fieldnames = list(existing_fields)
+            existing_domain = normalize_domain(
+                existing_lead.get("domain", "")
+            ) or existing_lead.get("domain", "").strip().lower()
 
-    for field in lead.keys():
-        if field not in fieldnames:
-            fieldnames.append(field)
+            if existing_domain == domain:
 
-    # Find existing domain without creating a duplicate.
+                updated_lead = existing_lead.copy()
+                updated_lead.update(lead)
 
-    domain = lead["domain"].strip().lower()
-    domain_found = False
+                leads[index] = updated_lead
+                domain_found = True
+                break
 
-    for index, existing_lead in enumerate(leads):
+        if not domain_found:
+            leads.append(lead)
 
-        existing_domain = existing_lead.get(
-            "domain", ""
-        ).strip().lower()
+        atomic_write_csv(filename, fieldnames, leads)
 
-        if existing_domain == domain:
-
-            updated_lead = existing_lead.copy()
-            updated_lead.update(lead)
-
-            leads[index] = updated_lead
-            domain_found = True
-            break
-
-    if not domain_found:
-        leads.append(lead)
-
-    with open(
-        filename, "w", newline="", encoding="utf-8"
-    ) as csvfile:
-
-        writer = csv.DictWriter(
-            csvfile,
-            fieldnames=fieldnames,
-            extrasaction="ignore"
-        )
-
-        writer.writeheader()
-        writer.writerows(leads)
-
-    if domain_found:
-        print("\nEXISTING LEAD UPDATED")
-    else:
-        print("\nNEW LEAD SAVED")
-
-    print("File:", filename)
-    print("Total unique leads:", len(leads))
+    log.info(
+        "[%s] lead %s in %s (%d total)",
+        domain,
+        "updated" if domain_found else "saved",
+        filename,
+        len(leads)
+    )
 
 
 if __name__ == "__main__":

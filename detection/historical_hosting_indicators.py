@@ -92,6 +92,7 @@ def extract_website_content(html_content):
 def scan_historical_indicators(html_content):
 
     matches = []
+    seen = set()
 
     content_sections = extract_website_content(html_content)
 
@@ -102,6 +103,13 @@ def scan_historical_indicators(html_content):
             for section in content_sections:
 
                 if pattern in section["content"].lower():
+
+                    key = (indicator, pattern, section["type"])
+
+                    if key in seen:
+                        continue
+
+                    seen.add(key)
 
                     matches.append({
                         "indicator": indicator,
